@@ -19,7 +19,7 @@ default: buildLib $(TARGETS)
 # Build the library
 buildLib:
 	@echo "Building library..."
-	@cd lib/build && cmake -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebugInfo .. && ninja && cd ../../
+	@cd lib/build && cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE=-O3 .. && ninja && cd ../../
 
 # Compile sources
 dest/bin/%: %.cpp

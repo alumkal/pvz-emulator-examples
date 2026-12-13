@@ -62,8 +62,12 @@ def build_lib():
     # The tests link against the lib with clang++/lld, so the lib must be built
     # with clang as well; otherwise CMake picks the first compiler on PATH
     # (e.g. MinGW g++), whose objects clang++ cannot link.
+    # CMAKE_CXX_FLAGS_RELEASE is overridden because CMake's default for this
+    # toolchain adds -D_DLL/--dependent-lib=msvcrt, which clashes with the
+    # static CRT the tests link against.
     subprocess.run(
-        ["cmake", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=RelWithDebugInfo",
+        ["cmake", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+         "-DCMAKE_CXX_FLAGS_RELEASE=-O3",
          "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++", ".."],
         cwd=build_dir, check=True,
     )
