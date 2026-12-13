@@ -139,7 +139,11 @@ int main()
         tick_range.second = std::max(tick_range.second, wave.wave_length);
     }
 
-    for (const auto& str : {"炮伤", "瞬伤", "损伤"}) {
+    // 上行/本行/下行瞬伤 split 瞬伤 by the row of the exploding jack relative to the plant.
+    const std::vector<std::string> groups
+        = {"炮伤", "瞬伤", "损伤", "上行瞬伤", "本行瞬伤", "下行瞬伤"};
+
+    for (const auto& str : groups) {
         file << "," << str;
         for (size_t i = 0; i < headers.size(); i++) {
             file << ",";
@@ -153,7 +157,7 @@ int main()
         }
         file << ",";
 
-        for (int r = 0; r < 3; r++) { // for "炮伤", "瞬伤", "损伤"
+        for (size_t r = 0; r < groups.size(); r++) {
             for (const auto& header : headers) {
                 if (i < header.size()) {
                     file << header[i];
@@ -212,6 +216,8 @@ int main()
 
         std::vector<std::optional<double>> loss_list, explode_loss_list, hp_loss_list;
         std::vector<std::optional<double>> loss_se_list, explode_se_list, hp_se_list;
+        std::vector<std::optional<double>> upper_list, same_list, lower_list;
+        std::vector<std::optional<double>> upper_se_list, same_se_list, lower_se_list;
 
         for (const auto& test_info : table.test_infos) {
             if (tick < test_info.start_tick
@@ -223,6 +229,12 @@ int main()
                 loss_se_list.push_back(std::nullopt);
                 explode_se_list.push_back(std::nullopt);
                 hp_se_list.push_back(std::nullopt);
+                upper_list.push_back(std::nullopt);
+                same_list.push_back(std::nullopt);
+                lower_list.push_back(std::nullopt);
+                upper_se_list.push_back(std::nullopt);
+                same_se_list.push_back(std::nullopt);
+                lower_se_list.push_back(std::nullopt);
             } else {
                 int idx = tick - test_info.start_tick;
                 const auto& loss_info = test_info.merged_loss_info[idx];
@@ -239,12 +251,27 @@ int main()
                 explode_se_list.push_back(
                     sample_standard_error(explode, sum_sq.explode, table.repeat));
                 hp_se_list.push_back(sample_standard_error(hp, sum_sq.hp, table.repeat));
+
+                double upper = loss_info.explode.from_upper * 300.0;
+                double same = loss_info.explode.from_same * 300.0;
+                double lower = loss_info.explode.from_lower * 300.0;
+                upper_list.push_back(upper / table.repeat);
+                same_list.push_back(same / table.repeat);
+                lower_list.push_back(lower / table.repeat);
+                upper_se_list.push_back(
+                    sample_standard_error(upper, sum_sq.from_upper, table.repeat));
+                same_se_list.push_back(sample_standard_error(same, sum_sq.from_same, table.repeat));
+                lower_se_list.push_back(
+                    sample_standard_error(lower, sum_sq.from_lower, table.repeat));
             }
         }
 
         file << to_string(loss_list, loss_se_list) << ","
              << to_string(explode_loss_list, explode_se_list) << ","
-             << to_string(hp_loss_list, hp_se_list) << ",";
+             << to_string(hp_loss_list, hp_se_list) << ","
+             << to_string(upper_list, upper_se_list) << ","
+             << to_string(same_list, same_se_list) << ","
+             << to_string(lower_list, lower_se_list) << ",";
 
         file << "\n";
     }

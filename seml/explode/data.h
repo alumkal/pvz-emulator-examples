@@ -25,6 +25,9 @@ struct LossSumSq {
     double explode = 0.0;
     double hp = 0.0;
     double total = 0.0;
+    double from_upper = 0.0;
+    double from_same = 0.0;
+    double from_lower = 0.0;
 };
 
 struct TestInfo {
@@ -65,6 +68,13 @@ private:
             loss_sum_sq[tick].explode += explode_damage * explode_damage;
             loss_sum_sq[tick].hp += hp_loss * hp_loss;
             loss_sum_sq[tick].total += total * total;
+
+            double from_upper = run_explode.from_upper * 300.0;
+            double from_same = run_explode.from_same * 300.0;
+            double from_lower = run_explode.from_lower * 300.0;
+            loss_sum_sq[tick].from_upper += from_upper * from_upper;
+            loss_sum_sq[tick].from_same += from_same * from_same;
+            loss_sum_sq[tick].from_lower += from_lower * from_lower;
         }
     }
 
@@ -78,6 +88,9 @@ private:
             loss_sum_sq[tick].explode += other.loss_sum_sq[tick].explode;
             loss_sum_sq[tick].hp += other.loss_sum_sq[tick].hp;
             loss_sum_sq[tick].total += other.loss_sum_sq[tick].total;
+            loss_sum_sq[tick].from_upper += other.loss_sum_sq[tick].from_upper;
+            loss_sum_sq[tick].from_same += other.loss_sum_sq[tick].from_same;
+            loss_sum_sq[tick].from_lower += other.loss_sum_sq[tick].from_lower;
         }
     }
 };
