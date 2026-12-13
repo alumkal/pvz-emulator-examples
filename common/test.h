@@ -35,9 +35,13 @@ std::wstring utf8_to_wstring(const std::string& str)
     return os.str();
 }
 
-[[nodiscard]] std::pair<std::ofstream, std::string> open_csv(const std::string& filename)
+[[nodiscard]] std::string make_csv_filename(const std::string& filename)
 {
-    std::string full_filename = filename + " (" + get_timestamp() + ") .csv";
+    return filename + " (" + get_timestamp() + ") .csv";
+}
+
+[[nodiscard]] std::ofstream open_csv_file(const std::string& full_filename)
+{
     std::filesystem::path path = std::filesystem::u8path(full_filename.c_str());
     std::ofstream file(path, std::ios::binary);
 
@@ -47,7 +51,13 @@ std::wstring utf8_to_wstring(const std::string& str)
     }
 
     file << "\xEF\xBB\xBF"; // UTF-8 BOM
-    return {std::move(file), full_filename};
+    return file;
+}
+
+[[nodiscard]] std::pair<std::ofstream, std::string> open_csv(const std::string& filename)
+{
+    std::string full_filename = make_csv_filename(filename);
+    return {open_csv_file(full_filename), full_filename};
 }
 
 std::vector<std::string> parse_cmd_line()

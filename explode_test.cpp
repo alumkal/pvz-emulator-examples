@@ -2,6 +2,7 @@
  */
 
 #include "common/pe.h"
+#include "common/progress.h"
 #include "common/test.h"
 #include "seml/explode/lib.h"
 #include "world.h"
@@ -85,6 +86,7 @@ void test_one(const Config& config, int repeat, bool disable_cob_delay)
         }
 
         local_table.update(tests);
+        progress_reporter.tick();
     }
 
     std::lock_guard<std::mutex> guard(mtx);
@@ -104,11 +106,12 @@ int main()
     auto disable_cob_delay = !get_cmd_flag(args, "cd");
     auto show_std = get_cmd_flag(args, "std");
 
-    auto [file, full_output_file] = open_csv(output_file);
+    auto full_output_file = make_csv_filename(output_file);
 
     auto config = read_json(config_file);
     validate_config(config);
 
+    progress_reporter.start(total_repeat_num, get_cmd_flag(args, "progress"));
     std::vector<std::thread> threads;
     for (int repeat : assign_repeat(total_repeat_num, std::thread::hardware_concurrency())) {
         threads.emplace_back([config, repeat, disable_cob_delay]() { test_one(config, repeat, disable_cob_delay); });
@@ -116,6 +119,9 @@ int main()
     for (auto& t : threads) {
         t.join();
     }
+    progress_reporter.stop();
+
+    auto file = open_csv_file(full_output_file);
 
     std::vector<std::vector<std::string>> headers(config.waves.size());
     size_t max_header_count = 0;

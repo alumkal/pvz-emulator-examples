@@ -1,6 +1,7 @@
 /* 测试僵尸在 wave_length 时的坐标分布. */
 
 #include "common/pe.h"
+#include "common/progress.h"
 #include "common/test.h"
 #include "seml/pos/lib.h"
 #include "seml/refresh/name.h"
@@ -97,6 +98,7 @@ void test_one(const Config& config, int repeat, const std::vector<zombie_type>& 
             }
 
             local_table.update(local_stats);
+            progress_reporter.tick();
         }
     }
 
@@ -192,6 +194,7 @@ void test_one_time(
             }
 
             local_table.update(local_stats);
+            progress_reporter.tick();
         }
     }
 
@@ -216,12 +219,14 @@ int main()
     auto disable_cob_delay = !get_cmd_flag(args, "cd");
     auto show_std = get_cmd_flag(args, "std");
 
-    auto [file, full_output_file] = open_csv(output_file);
+    auto full_output_file = make_csv_filename(output_file);
 
     auto config = read_json(config_file);
     validate_config(config);
     validate_zombie_types(zombie_types);
 
+    progress_reporter.start(static_cast<long long>(total_repeat_num) * static_cast<long long>(config.waves.size()),
+        get_cmd_flag(args, "progress"));
     std::vector<std::thread> threads;
     if (time_mode) {
         for (int repeat : assign_repeat(total_repeat_num, std::thread::hardware_concurrency())) {
@@ -238,6 +243,9 @@ int main()
     for (auto& t : threads) {
         t.join();
     }
+    progress_reporter.stop();
+
+    auto file = open_csv_file(full_output_file);
 
     file << std::fixed;
 

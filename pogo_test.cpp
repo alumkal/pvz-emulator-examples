@@ -2,6 +2,7 @@
  */
 
 #include "common/pe.h"
+#include "common/progress.h"
 #include "common/test.h"
 #include "constants/constants.h"
 #include "seml/reader/lib.h"
@@ -136,6 +137,7 @@ void test(const Config& config, int repeat)
                 }
             }
         }
+        progress_reporter.tick();
     }
 
     std::lock_guard<std::mutex> lock(mtx);
@@ -159,11 +161,12 @@ int main()
     auto output_file = get_cmd_arg(args, "o", "pogo_test2");
     auto total_repeat_num = std::stoi(get_cmd_arg(args, "r", "1000"));
 
-    auto [file, full_output_file] = open_csv(output_file);
+    auto full_output_file = make_csv_filename(output_file);
 
     auto config = read_json(config_file);
     validate_config(config);
 
+    progress_reporter.start(total_repeat_num, get_cmd_flag(args, "progress"));
     std::vector<std::thread> threads;
     for (int repeat : assign_repeat(total_repeat_num, std::thread::hardware_concurrency())) {
         threads.emplace_back([config, repeat]() { test(config, repeat); });
@@ -171,6 +174,9 @@ int main()
     for (auto& t : threads) {
         t.join();
     }
+    progress_reporter.stop();
+
+    auto file = open_csv_file(full_output_file);
     file << "时刻,收上行跳跳左,右,收本行跳跳左,右,收下行跳跳左,右," << "\n";
     const auto& wave = config.waves[0];
     for (int tick = wave.start_tick; tick <= wave.wave_length; tick++) {

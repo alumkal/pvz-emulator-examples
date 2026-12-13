@@ -1,6 +1,7 @@
 /* 测试意外刷新概率.
  */
 
+#include "common/progress.h"
 #include "common/test.h"
 #include "seml/refresh/lib.h"
 #include "world.h"
@@ -137,6 +138,7 @@ void test_one(const Config& config, int repeat, const ZombieTypes& required_type
                 tests.push_back(std::move(test));
             }
             local_test_infos.update(tests);
+            progress_reporter.tick();
         }
     }
 
@@ -202,11 +204,12 @@ int main()
     auto show_std = get_cmd_flag(args, "std");
     auto dance_cheat = get_dance_cheat(use_dance_cheat, assume_activate);
 
-    auto [file, full_output_file] = open_csv(output_file);
+    auto full_output_file = make_csv_filename(output_file);
 
     auto config = read_json(config_file);
     validate_config(config);
 
+    progress_reporter.start(static_cast<long long>(total_repeat_num) * 20, get_cmd_flag(args, "progress"));
     std::vector<std::thread> threads;
     for (int repeat : assign_repeat(total_repeat_num, std::thread::hardware_concurrency())) {
         threads.emplace_back([config, repeat, required_types, banned_types, huge, assume_activate,
@@ -218,6 +221,9 @@ int main()
     for (auto& t : threads) {
         t.join();
     }
+    progress_reporter.stop();
+
+    auto file = open_csv_file(full_output_file);
 
     std::vector<std::vector<std::string>> headers(config.waves.size());
     size_t max_header_count = 0;
