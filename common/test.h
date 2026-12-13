@@ -138,7 +138,7 @@ std::vector<std::string> parse_cmd_line()
     return variance > 0.0 ? std::sqrt(variance / n) : 0.0;
 }
 
-// Formats "mean ± std": std is rounded to 2 significant figures and mean to the
+// Formats "mean±std": std is rounded to 2 significant figures and mean to the
 // same number of decimal places. `suffix` (e.g. "%") is appended to both numbers.
 // When std is non-positive (no meaningful spread), `fallback_precision` decimal
 // places are used for the mean; callers should pass the precision they use on
@@ -148,7 +148,7 @@ std::vector<std::string> parse_cmd_line()
 {
     if (!std::isfinite(sd) || sd <= 0.0) {
         std::ostringstream os;
-        os << std::fixed << std::setprecision(fallback_precision) << mean << suffix << " ± 0"
+        os << std::fixed << std::setprecision(fallback_precision) << mean << suffix << "±0"
            << suffix;
         return os.str();
     }
@@ -172,6 +172,6 @@ std::vector<std::string> parse_cmd_line()
 
     std::ostringstream os;
     os << std::fixed << std::setprecision(std::max(decimals, 0)) << mean_rounded << suffix
-       << " ± " << sd_rounded << suffix;
+       << "±" << sd_rounded << suffix;
     return os.str();
 }
