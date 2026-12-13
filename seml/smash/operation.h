@@ -175,76 +175,16 @@ void insert_fixed_fodder(Test& test, int tick, int wave, const FixedFodder* fodd
 {
     test.action_infos.push_back({ActionInfo::Type::Fodder, wave, tick, fodder->desc(), {}});
     auto idx = test.action_infos.size() - 1;
-    auto fodders = fodder->fodders;
-    auto positions = fodder->positions;
-
-    auto f = [&test, idx, fodders, positions](pvz_emulator::world& w) {
-        assert(fodders.size() == positions.size());
-
-        for (size_t i = 0; i < fodders.size(); i++) {
-            auto& p = plant_fodder(w, fodders[i], positions[i]);
-            test.action_infos[idx].plants.push_back({&p, p.uuid});
-        }
-    };
-    test.ops.push_back({tick, f});
-
-    if (fodder->shovel_time != -1) {
-        auto f = [&test, idx](pvz_emulator::world& w) {
-            for (const auto& plant : test.action_infos[idx].plants) {
-                if (plant.is_valid()) {
-                    w.plant_factory.destroy(*plant.ptr);
-                }
-            }
-        };
-        test.ops.push_back({tick - fodder->time + fodder->shovel_time, f});
-    }
+    insert_fodder(test.ops, tick, fodder,
+        [&test, idx]() -> std::vector<unique_plant>& { return test.action_infos[idx].plants; });
 }
 
 void insert_smart_fodder(Test& test, int tick, int wave, const SmartFodder* fodder)
 {
     test.action_infos.push_back({ActionInfo::Type::Fodder, wave, tick, fodder->desc(), {}});
     auto idx = test.action_infos.size() - 1;
-    auto symbol = fodder->symbol;
-    auto fodders = fodder->fodders;
-    auto positions = fodder->positions;
-    auto choose = fodder->choose;
-    auto waves = fodder->waves;
-
-    auto f = [&test, idx, symbol, fodders, positions, choose, waves](pvz_emulator::world& w) {
-        assert(fodders.size() == positions.size());
-
-        std::vector<size_t> chosen;
-        if (symbol == "C") {
-            chosen.reserve(positions.size());
-            for (size_t i = 0; i < positions.size(); i++) {
-                chosen.push_back(i);
-            }
-        } else if (symbol == "C_POS") {
-            chosen = choose_by_giga_pos(w, positions, choose, waves);
-        } else if (symbol == "C_NUM") {
-            chosen = choose_by_num(w, positions, choose, waves,
-                {zombie_type::ladder, zombie_type::jack_in_the_box}, 0);
-        } else {
-            assert(false && "unreachable");
-        }
-
-        for (auto i : chosen) {
-            auto& p = plant_fodder(w, fodders[i], positions[i]);
-            test.action_infos[idx].plants.push_back({&p, p.uuid});
-        }
-    };
-    test.ops.push_back({tick, f});
-
-    if (fodder->shovel_time != -1) {
-        auto f = [&test, idx](pvz_emulator::world& w) {
-            for (const auto& plant : test.action_infos[idx].plants) {
-                if (plant.is_valid()) {
-                    w.plant_factory.destroy(*plant.ptr);
-                }
-            }
-        };
-        test.ops.push_back({tick - fodder->time + fodder->shovel_time, f});
-    }
+    insert_fodder(test.ops, tick, fodder,
+        [&test, idx]() -> std::vector<unique_plant>& { return test.action_infos[idx].plants; });
 }
 
 } // namespace _smash_internal

@@ -1,9 +1,13 @@
 #pragma once
 
+#include <algorithm>
+#include <functional>
+#include <memory>
 #include <optional>
 
 #include "constants/constants.h"
 #include "reader/types.h"
+#include "types.h"
 #include "world.h"
 
 pvz_emulator::object::plant& plant_fodder(
@@ -107,6 +111,178 @@ std::vector<size_t> choose_by_num(pvz_emulator::world& w,
         }
     }
     return res;
+}
+
+namespace _fodder_internal {
+
+// A tile filled by one fodder action. `fodders[0]` is planted first; the rest are its
+// own backups (repeated rows of a plain C), used in order.
+struct FodderSlot {
+    CardPos pos;
+    std::vector<Fodder> fodders;
+    size_t next = 0;
+    unique_plant plant = {nullptr, 0};
+};
+
+struct FodderGroup {
+    std::vector<FodderSlot> slots;
+    // Backups shared by every slot (C_POS / C_NUM with choose above the row count).
+    std::vector<Fodder> pool;
+    size_t next_pool = 0;
+};
+
+using FodderPlants = std::function<std::vector<unique_plant>&()>;
+
+struct FodderState {
+    FodderGroup group;
+    FodderPlants plants;
+};
+
+// A smashed plant lingers on the tile for a while, but it no longer works as a fodder.
+bool is_fodder_gone(const unique_plant& p)
+{
+    return !p.is_valid() || p.ptr->is_dead || p.ptr->is_smashed;
+}
+
+void plant_into_slot(
+    pvz_emulator::world& w, FodderState& state, FodderSlot& slot, const Fodder& fodder)
+{
+    auto& p = plant_fodder(w, fodder, slot.pos);
+    slot.plant = {&p, p.uuid};
+    state.plants().push_back(slot.plant);
+}
+
+// Plants the group at `tick`. Until `shovel_tick`, a fodder that died or got smashed is
+// replaced by a backup at the end of that frame (if `has_backups`). At `shovel_tick` every
+// fodder of the group still alive is shoveled; `shovel_tick == -1` keeps them.
+// `plan` picks the slots when the group is planted; every planted fodder is appended to
+// `plants()`.
+void insert_fodder_group(std::vector<Op>& ops, int tick, int shovel_tick, bool has_backups,
+    std::function<FodderGroup(pvz_emulator::world&)> plan, FodderPlants plants)
+{
+    auto state = std::make_shared<FodderState>();
+    state->plants = std::move(plants);
+
+    ops.push_back({tick, [state, plan](pvz_emulator::world& w) {
+                       state->group = plan(w);
+                       for (auto& slot : state->group.slots) {
+                           plant_into_slot(w, *state, slot, slot.fodders[slot.next++]);
+                       }
+                   }});
+
+    if (shovel_tick == -1) {
+        return;
+    }
+
+    if (has_backups) {
+        auto replant = [state](pvz_emulator::world& w) {
+            auto& group = state->group;
+            for (auto& slot : group.slots) {
+                if (!is_fodder_gone(slot.plant)) {
+                    continue;
+                }
+                if (slot.next < slot.fodders.size()) {
+                    plant_into_slot(w, *state, slot, slot.fodders[slot.next++]);
+                } else if (group.next_pool < group.pool.size()) {
+                    plant_into_slot(w, *state, slot, group.pool[group.next_pool++]);
+                }
+            }
+        };
+        for (int t = tick + 1; t < shovel_tick; t++) {
+            ops.push_back({t, replant});
+        }
+    }
+
+    ops.push_back({shovel_tick, [state](pvz_emulator::world& w) {
+                       for (const auto& plant : state->plants()) {
+                           if (plant.is_valid()) {
+                               w.plant_factory.destroy(*plant.ptr);
+                           }
+                       }
+                   }});
+}
+
+int get_fodder_shovel_tick(int tick, int time, int shovel_time)
+{
+    return shovel_time == -1 ? -1 : tick - time + shovel_time;
+}
+
+} // namespace _fodder_internal
+
+// Plain C: a row written several times gets one fodder planted and the others as backups.
+void insert_fodder(std::vector<Op>& ops, int tick, const FixedFodder* fodder,
+    _fodder_internal::FodderPlants plants)
+{
+    using namespace _fodder_internal;
+    assert(fodder->fodders.size() == fodder->positions.size());
+
+    FodderGroup group;
+    bool has_backups = false;
+    for (size_t i = 0; i < fodder->positions.size(); i++) {
+        const auto& pos = fodder->positions[i];
+        auto it = std::find_if(group.slots.begin(), group.slots.end(),
+            [&pos](const FodderSlot& slot) { return slot.pos.row == pos.row; });
+        if (it == group.slots.end()) {
+            group.slots.push_back({pos, {fodder->fodders[i]}});
+        } else {
+            it->fodders.push_back(fodder->fodders[i]);
+            has_backups = true;
+        }
+    }
+
+    insert_fodder_group(ops, tick,
+        get_fodder_shovel_tick(tick, fodder->time, fodder->shovel_time), has_backups,
+        [group](pvz_emulator::world&) { return group; }, std::move(plants));
+}
+
+// C_POS / C_NUM: `choose` fodders in total. Up to one per row is planted on the rows picked
+// at plant time; the rest replace whichever of those fodders is gone first. Fodder types
+// follow the written order (the first picked row gets the first one), then Normal.
+void insert_fodder(std::vector<Op>& ops, int tick, const SmartFodder* fodder,
+    _fodder_internal::FodderPlants plants)
+{
+    using namespace _fodder_internal;
+    using zombie_type = pvz_emulator::object::zombie_type;
+
+    auto symbol = fodder->symbol;
+    auto fodders = fodder->fodders;
+    auto positions = fodder->positions;
+    auto choose = static_cast<size_t>(fodder->choose);
+    auto waves = fodder->waves;
+    auto initial = std::min(choose, positions.size());
+
+    auto plan = [symbol, fodders, positions, choose, waves, initial](pvz_emulator::world& w) {
+        std::vector<size_t> chosen;
+        if (symbol == "C") {
+            for (size_t i = 0; i < initial; i++) {
+                chosen.push_back(i);
+            }
+        } else if (symbol == "C_POS") {
+            chosen = choose_by_giga_pos(w, positions, static_cast<int>(initial), waves);
+        } else if (symbol == "C_NUM") {
+            chosen = choose_by_num(w, positions, static_cast<int>(initial), waves,
+                {zombie_type::ladder, zombie_type::jack_in_the_box}, 0);
+        } else {
+            assert(false && "unreachable");
+        }
+
+        auto fodder_at = [&fodders](size_t k) {
+            return k < fodders.size() ? fodders[k] : Fodder::Normal;
+        };
+
+        FodderGroup group;
+        for (size_t k = 0; k < chosen.size(); k++) {
+            group.slots.push_back({positions[chosen[k]], {fodder_at(k)}});
+        }
+        for (size_t k = 0; k < choose - initial; k++) {
+            group.pool.push_back(fodder_at(chosen.size() + k));
+        }
+        return group;
+    };
+
+    insert_fodder_group(ops, tick,
+        get_fodder_shovel_tick(tick, fodder->time, fodder->shovel_time), choose > initial, plan,
+        std::move(plants));
 }
 
 int get_fixed_card_op_tick(const FixedCard* fixed_card, int tick)
