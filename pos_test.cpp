@@ -45,7 +45,14 @@ std::mutex mtx;
 PosTable table;
 TimeTable time_table;
 
-void test_one(const Config& config, int repeat, const std::vector<zombie_type>& zombie_types, bool disable_cob_delay)
+int spawned_count(const Test& test, zombie_type type)
+{
+    auto it = test.spawn_counts.find(type);
+    return it == test.spawn_counts.end() ? 0 : it->second;
+}
+
+void test_one(const Config& config, int repeat, const std::vector<zombie_type>& zombie_types,
+    const std::vector<bool>& kept_rows, bool disable_cob_delay)
 {
     world w(config.setting.scene_type);
     PosTable local_table;
@@ -54,7 +61,7 @@ void test_one(const Config& config, int repeat, const std::vector<zombie_type>& 
         for (size_t wave_idx = 0; wave_idx < config.waves.size(); wave_idx++) {
             const auto& wave = config.waves[wave_idx];
             Test test;
-            load_wave(config.setting, wave, zombie_types, test);
+            load_wave(config.setting, wave, zombie_types, kept_rows, test);
 
             w.scene.reset();
             w.scene.stop_spawn = true;
@@ -72,7 +79,7 @@ void test_one(const Config& config, int repeat, const std::vector<zombie_type>& 
             StatsMap local_stats;
 
             for (const auto& type : zombie_types) {
-                local_stats[{static_cast<int>(wave_idx), type}].total_count += 5;
+                local_stats[{static_cast<int>(wave_idx), type}].total_count += spawned_count(test, type);
             }
 
             for (const auto& z : w.scene.zombies) {
@@ -106,8 +113,8 @@ void test_one(const Config& config, int repeat, const std::vector<zombie_type>& 
     table.merge(local_table);
 }
 
-void test_one_time(
-    const Config& config, int repeat, const std::vector<zombie_type>& zombie_types, int target_x, bool disable_cob_delay)
+void test_one_time(const Config& config, int repeat, const std::vector<zombie_type>& zombie_types,
+    const std::vector<bool>& kept_rows, int target_x, bool disable_cob_delay)
 {
     world w(config.setting.scene_type);
     TimeTable local_table;
@@ -116,7 +123,7 @@ void test_one_time(
         for (size_t wave_idx = 0; wave_idx < config.waves.size(); wave_idx++) {
             const auto& wave = config.waves[wave_idx];
             Test test;
-            load_wave(config.setting, wave, zombie_types, test);
+            load_wave(config.setting, wave, zombie_types, kept_rows, test);
 
             w.scene.reset();
             w.scene.stop_spawn = true;
@@ -124,13 +131,7 @@ void test_one_time(
             w.scene.disable_cob_delay = disable_cob_delay;
 
             TimeMap local_stats;
-            for (const auto& type : zombie_types) {
-                local_stats[{static_cast<int>(wave_idx), type}].total_count += 5;
-            }
             int expected_finished_count = 0;
-            for (const auto& [key, stats] : local_stats) {
-                expected_finished_count += stats.total_count;
-            }
 
             auto it = test.ops.begin();
             int curr_tick = it->tick;
@@ -147,6 +148,15 @@ void test_one_time(
             for (int tick = 0; tick <= wave.wave_length; tick++) {
                 for (; it != test.ops.end() && it->tick == tick; it++) {
                     it->f(w);
+                }
+
+                // The spawn op runs at tick 0; only then is the number of kept zombies known.
+                if (tick == 0) {
+                    for (const auto& type : zombie_types) {
+                        int count = spawned_count(test, type);
+                        local_stats[{static_cast<int>(wave_idx), type}].total_count += count;
+                        expected_finished_count += count;
+                    }
                 }
 
                 for (const auto& z : w.scene.zombies) {
@@ -219,6 +229,20 @@ int main()
     auto disable_cob_delay = !get_cmd_flag(args, "cd");
     auto show_std = get_cmd_flag(args, "std");
 
+    // -rows 125 keeps only zombies spawned in rows 1, 2 and 5.
+    std::vector<bool> kept_rows;
+    auto rows_arg = get_cmd_arg(args, "rows", "");
+    if (!rows_arg.empty()) {
+        kept_rows.assign(6, false);
+        for (char c : rows_arg) {
+            if (c < '1' || c > '6') {
+                std::cerr << "无效的行: " << rows_arg << std::endl;
+                exit(1);
+            }
+            kept_rows[static_cast<size_t>(c - '1')] = true;
+        }
+    }
+
     auto full_output_file = make_csv_filename(output_file);
 
     auto config = read_json(config_file);
@@ -230,14 +254,15 @@ int main()
     std::vector<std::thread> threads;
     if (time_mode) {
         for (int repeat : assign_repeat(total_repeat_num, std::thread::hardware_concurrency())) {
-            threads.emplace_back([config, repeat, zombie_types, target_x, disable_cob_delay]() {
-                test_one_time(config, repeat, zombie_types, target_x, disable_cob_delay);
+            threads.emplace_back([config, repeat, zombie_types, kept_rows, target_x, disable_cob_delay]() {
+                test_one_time(config, repeat, zombie_types, kept_rows, target_x, disable_cob_delay);
             });
         }
     } else {
         for (int repeat : assign_repeat(total_repeat_num, std::thread::hardware_concurrency())) {
-            threads.emplace_back(
-                [config, repeat, zombie_types, disable_cob_delay]() { test_one(config, repeat, zombie_types, disable_cob_delay); });
+            threads.emplace_back([config, repeat, zombie_types, kept_rows, disable_cob_delay]() {
+                test_one(config, repeat, zombie_types, kept_rows, disable_cob_delay);
+            });
         }
     }
     for (auto& t : threads) {
@@ -328,6 +353,16 @@ int main()
             file << ",";
             if (s.arrived_count > 0) {
                 file << s.max_tick;
+            }
+        }
+        file << "\n";
+
+        file << "时间范围";
+        for (const auto& col : columns) {
+            const auto& s = get_time_stats(col);
+            file << ",";
+            if (s.arrived_count > 0) {
+                file << '"' << s.min_tick << "," << s.max_tick << '"';
             }
         }
         file << "\n";
@@ -425,6 +460,17 @@ int main()
             file << ",";
             if (s.alive_count > 0) {
                 file << std::setprecision(3) << s.max_x;
+            }
+        }
+        file << "\n";
+
+        file << "整数坐标";
+        for (const auto& col : columns) {
+            const auto& s = get_stats(col);
+            file << ",";
+            if (s.alive_count > 0) {
+                file << '"' << static_cast<int>(std::floor(s.min_x)) << ","
+                     << static_cast<int>(std::floor(s.max_x)) << '"';
             }
         }
         file << "\n";

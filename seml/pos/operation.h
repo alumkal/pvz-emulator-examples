@@ -28,12 +28,24 @@ void insert_setup(Test& test, int tick, const std::vector<Setting::ProtectPos>& 
     test.ops.push_back({tick, f});
 }
 
-void insert_spawn(Test& test, int tick, const std::vector<zombie_type>& zombie_types)
+// kept_rows[r] tells whether zombies spawned in 0-based row r are kept; empty keeps all.
+void insert_spawn(Test& test, int tick, const std::vector<zombie_type>& zombie_types,
+    const std::vector<bool>& kept_rows)
 {
-    auto f = [zombie_types](pvz_emulator::world& w) {
+    auto f = [&test, zombie_types, kept_rows](pvz_emulator::world& w) {
+        std::vector<pvz_emulator::object::zombie*> spawned;
         for (const auto& type : zombie_types) {
             for (int i = 0; i < 5; i++) {
-                w.zombie_factory.create(type);
+                spawned.push_back(&w.zombie_factory.create(type));
+            }
+        }
+        // Delete only after everything has spawned, so each zombie gets the same row as
+        // in an unfiltered run and the kept zombies keep the original row distribution.
+        for (auto* z : spawned) {
+            if (kept_rows.empty() || kept_rows[z->row]) {
+                test.spawn_counts[z->type]++;
+            } else {
+                w.zombie_factory.destroy(*z);
             }
         }
     };
@@ -180,7 +192,8 @@ void insert_smart_fodder(Test& test, int tick, const SmartFodder* fodder)
 } // namespace _pos_internal
 
 void load_wave(const Setting& setting, const Wave& wave,
-    const std::vector<pvz_emulator::object::zombie_type>& zombie_types, Test& test)
+    const std::vector<pvz_emulator::object::zombie_type>& zombie_types,
+    const std::vector<bool>& kept_rows, Test& test)
 {
     using namespace _pos_internal;
 
@@ -189,7 +202,7 @@ void load_wave(const Setting& setting, const Wave& wave,
 
     int base_tick = 0;
     insert_setup(test, base_tick, setting.protect_positions);
-    insert_spawn(test, base_tick, zombie_types);
+    insert_spawn(test, base_tick, zombie_types, kept_rows);
 
     for (const auto& ice_time : wave.ice_times) {
         insert_ice(test, base_tick + ice_time - 99);
